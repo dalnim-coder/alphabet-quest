@@ -79,6 +79,21 @@
   .stage.boss .num{background:var(--purple); box-shadow:0 4px 0 var(--purple-d);}
   .stage.clear .num{background:var(--yellow); color:#7a5a10; box-shadow:0 4px 0 var(--yellow-d);}
   .tip{font-size:13px; color:var(--gray-d); margin-top:18px; line-height:1.6; font-weight:700;}
+  /* 발음 안 되는 브라우저(삼성 인터넷) 안내 */
+  #browserWarn{
+    width:100%; max-width:340px; background:#fff0d9; border:3px solid #ff8f00;
+    border-radius:18px; padding:14px; margin:6px 0 2px;
+    display:flex; flex-direction:column; gap:9px;
+  }
+  #browserWarn .t{font-weight:900; font-size:16px; color:#e07b00;}
+  #browserWarn .d{font-size:13px; color:#3c3c3c; line-height:1.55; font-weight:700;}
+  #browserWarn a{
+    display:block; text-align:center; text-decoration:none;
+    background:#ff8f00; color:#fff; font-weight:900; font-size:16px;
+    padding:12px; border-radius:15px; box-shadow:0 4px 0 rgba(0,0,0,.15);
+  }
+  #browserWarn a:active{transform:translateY(3px); box-shadow:0 1px 0 rgba(0,0,0,.15);}
+  #browserWarn.hide{display:none;}
 
   /* ── 상단바 ── */
   #topbar{display:none; align-items:center; gap:12px; margin-bottom:16px;}
@@ -176,6 +191,11 @@
       <div class="chip">⭐ <span id="totStar">0</span> / 24</div>
       <div class="chip fire">🔥 <span id="streak">0</span>일 연속</div>
     </div>
+    <div id="browserWarn" class="hide">
+      <div class="t">🔇 여기선 소리가 안 나와</div>
+      <div class="d">알파벳 읽어주는 소리를 들으려면<br><b>크롬</b>으로 열어야 해!</div>
+      <a id="openChrome" href="#">크롬으로 열기 →</a>
+    </div>
     <div id="map"></div>
     <div class="tip">소리가 안 나오면 화면을 한 번 톡! 눌러줘 🔊<br>틀려도 괜찮아. 별은 자동으로 저장돼 💛</div>
   </div>
@@ -264,11 +284,54 @@ function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 
 /* ═══ 소리 ═══ */
-let voice=null;
-function loadVoice(){const v=speechSynthesis.getVoices(); voice=v.find(x=>/en-US/i.test(x.lang))||v.find(x=>/^en/i.test(x.lang))||null;}
-loadVoice(); speechSynthesis.onvoiceschanged=loadVoice;
-function say(t,r){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);
-  u.lang="en-US"; u.rate=r||.7; u.pitch=1.2; if(voice)u.voice=voice; speechSynthesis.speak(u);}catch(e){}}
+let voice=null, enVoices=[], ttsWorked=false;
+function loadVoice(){
+  if(!('speechSynthesis' in window)) return;
+  const v=speechSynthesis.getVoices()||[];
+  enVoices=v.filter(x=>/^en([-_]|$)/i.test(x.lang));
+  voice = enVoices.find(x=>/en[-_]US/i.test(x.lang) && /google/i.test(x.name))
+       || enVoices.find(x=>/en[-_]US/i.test(x.lang))
+       || enVoices.find(x=>/en[-_]GB/i.test(x.lang))
+       || enVoices[0] || null;
+}
+if('speechSynthesis' in window){
+  loadVoice(); speechSynthesis.onvoiceschanged=loadVoice;
+  // 안드로이드는 음성 목록이 늦게 채워짐 → 몇 번 더 확인
+  [300,900,2000].forEach(t=>setTimeout(loadVoice,t));
+}
+function say(t,r){
+  if(!('speechSynthesis' in window)) return;
+  const s=window.speechSynthesis;
+  try{
+    s.cancel();
+    // 안드로이드 크롬: cancel() 직후 speak()가 씹히는 버그 → 한 틱 뒤에
+    setTimeout(()=>{
+      try{
+        if(!voice) loadVoice();
+        const u=new SpeechSynthesisUtterance(t);
+        u.lang=(voice&&voice.lang)||"en-US"; u.rate=r||.7; u.pitch=1.2; u.volume=1;
+        if(voice)u.voice=voice;
+        u.onstart=()=>{ttsWorked=true;};
+        s.speak(u);
+      }catch(e){}
+    },60);
+  }catch(e){}
+}
+
+/* ═══ 발음 안 되는 브라우저(삼성 인터넷 등) 감지 → 크롬으로 유도 ═══ */
+function checkBrowser(){
+  const box=document.getElementById("browserWarn"); if(!box) return;
+  const ua=navigator.userAgent;
+  const isSamsung=/SamsungBrowser/i.test(ua), isAndroid=/Android/i.test(ua);
+  const noTTS=!('speechSynthesis' in window);
+  const bad = isSamsung || noTTS || (isAndroid && enVoices.length===0 && !ttsWorked);
+  box.classList.toggle("hide", !bad);
+  const link=document.getElementById("openChrome");
+  if(bad && isAndroid && location.protocol.startsWith("http")){
+    link.href="intent://"+location.href.replace(/^https?:\/\//,"")+"#Intent;scheme=https;package=com.android.chrome;end";
+  }else if(bad){ link.style.display="none"; }
+}
+[400,1200,2500].forEach(t=>setTimeout(checkBrowser,t));
 
 function sparkle(){
   const E=["⭐","✨","💛","🌟","🎉","🐥"];
@@ -291,12 +354,13 @@ function bumpStreak(){
 
 /* ═══ 홈 ═══ */
 function goHome(){
-  speechSynthesis.cancel();
+  if('speechSynthesis' in window) speechSynthesis.cancel();
   $("quiz").style.display="none"; $("result").style.display="none"; $("topbar").style.display="none";
   $("fb").className=""; $("home").style.display="flex";
   drawMap();
 }
 function drawMap(){
+  checkBrowser();
   $("totStar").textContent=totalStars();
   $("streak").textContent=+(localStorage.getItem("iq_streak")||0);
   const st=getStars(), m=$("map"); m.innerHTML="";
